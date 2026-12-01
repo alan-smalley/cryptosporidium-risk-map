@@ -915,4 +915,3 @@ else:
 # ---------------------------------------------------------
 st.divider()
 st.caption(f"📁 **Data Source File:** `{ACTIVE_PRED_FILE}`")
-```[cite: 2, 3]
