@@ -1,11 +1,11 @@
 import os
 import sqlite3
+import zipfile
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import pyproj
-import re
 import streamlit as st
 from shapely import ops, wkb
 from shapely.geometry import Point, mapping, GeometryCollection
@@ -37,8 +37,6 @@ DEFAULT_FALLBACK_BUFFER_M = 4000
 SITE_BUFFER_OVERRIDES = {
     "SurfaceWater_LOUTH_CANAL_INPUT_TO_COVENHAM_RESERVOIR": 1000,
 }
-
-
 
 ENABLE_CUSTOM_SITE_FILTER = False
 
@@ -198,6 +196,34 @@ def normalize_name(s):
 
 
 @st.cache_data
+def get_source_dashboard_image(site_name, zip_path="dashboard_v4_simple.zip"):
+    """Extracts source_dashboard.png bytes for the selected site from the ZIP archive."""
+    if not os.path.exists(zip_path):
+        return None
+
+    norm_target = normalize_name(site_name)
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            available = {}
+            for member in zf.namelist():
+                if member.endswith("source_dashboard.png"):
+                    parts = member.strip("/").split("/")
+                    if len(parts) >= 2:
+                        available[normalize_name(parts[-2])] = member
+
+            if norm_target in available:
+                return zf.read(available[norm_target])
+
+            # Prefix fallback (e.g. SurfaceWater_LOUTH_CANAL_INPUT_*)
+            for folder_norm, member in available.items():
+                if norm_target.startswith("surfacewater_louth_canal_input") and folder_norm.startswith("surfacewater_louth_canal_input"):
+                    return zf.read(member)
+    except Exception as e:
+        st.warning(f"Could not read source dashboard archive: {e}")
+
+    return None
+
+
 @st.cache_data
 def load_catchment_polygons_from_coords(sites_tuples):
     """Memory-efficient generation of catchment polygons with per-site buffer support."""
@@ -305,172 +331,6 @@ def load_catchment_polygons_from_coords(sites_tuples):
 
     return features_by_site
 
-@st.cache_data
-def get_site_spatial_data(site_name, amber_thresh=0.5, red_thresh=2.0):
-    """Loads upstream river network vectors and scored CSO sites for a target intake."""
-    norm_site_name = normalize_name(site_name)
-
-    # A. Feature Importance Parsing
-    cso_importance = {}
-    try:
-        #df_feat = pd.read_csv("all_site_feature_importance.csv")
-        df_feat = pd.read_csv("all_site_feature_importance_walkforward_mean.csv")
-        df_feat["norm_site"] = df_feat["Site"].apply(normalize_name)
-        site_feats = df_feat[df_feat["norm_site"] == norm_site_name]
-
-        for _, row in site_feats.iterrows():
-            feat = str(row["Feature"])
-            if "CSO" in feat and not any(
-                k in feat for k in ["count", "mean", "max", "min"]
-            ):
-                gain_val = float(row["Mean_Gain_Percent"])
-
-                digits = re.sub(r"\D", "", feat)
-                if digits:
-                    cso_importance[digits] = gain_val
-                    cso_importance[str(int(digits))] = gain_val
-                    cso_importance[f"CSO_{digits}"] = gain_val
-                    cso_importance[f"CSO_{int(digits)}"] = gain_val
-                    cso_importance[feat] = gain_val
-    except Exception as e:
-        st.warning(f"Feature importance load warning: {e}")
-        cso_importance = {}
-
-    # B. CSO Geometries from GeoPackage
-    site_csos = pd.DataFrame()
-    try:
-        conn_cso = sqlite3.connect("riversage_52_catchments__cso_sites.gpkg")
-
-        sample_df = pd.read_sql_query(
-            "SELECT * FROM riversage_52_catchments__cso_sites LIMIT 1",
-            conn_cso,
-        )
-        cso_cols = [
-            "canonical_cso_id",
-            "company",
-            "canonical_name",
-            "canonical_easting",
-            "canonical_northing",
-        ]
-        if "permit_number" in sample_df.columns:
-            cso_cols.append("permit_number")
-
-        cso_df = pd.read_sql_query(
-            f"SELECT {', '.join(cso_cols)} FROM riversage_52_catchments__cso_sites",
-            conn_cso,
-        )
-        conn_cso.close()
-
-        def find_gain(raw_id):
-            s_id = str(raw_id).strip()
-            digits = re.sub(r"\D", "", s_id)
-            candidates = [
-                s_id,
-                digits,
-                str(int(digits)) if digits else "",
-                f"CSO_{digits}",
-                f"CSO_{int(digits)}" if digits else "",
-            ]
-            for candidate in candidates:
-                if candidate in cso_importance:
-                    return cso_importance[candidate]
-            return None
-
-        cso_df["Gain_Percent"] = cso_df["canonical_cso_id"].apply(find_gain)
-        site_csos = cso_df[cso_df["Gain_Percent"].notna()].copy()
-
-        if not site_csos.empty:
-            lons, lats = transformer.transform(
-                site_csos["canonical_easting"].values,
-                site_csos["canonical_northing"].values,
-            )
-            site_csos["lon"] = lons
-            site_csos["lat"] = lats
-
-            def assign_color(gain):
-                if gain >= red_thresh:
-                    return "Red (High Impact)"
-                elif gain >= amber_thresh:
-                    return "Amber (Moderate Impact)"
-                else:
-                    return "Grey (Low/None)"
-
-            site_csos["Impact_Level"] = site_csos["Gain_Percent"].apply(
-                assign_color
-            )
-    except Exception as e:
-        st.warning(f"CSO GPKG load warning: {e}")
-
-    # C. Upstream River Reach Vectors
-    river_lons, river_lats = [], []
-    try:
-        conn_net = sqlite3.connect(
-            "riversage_52_catchments__upstream_networks.gpkg"
-        )
-        net_df = pd.read_sql_query(
-            "SELECT target_name, geom FROM riversage_52_catchments__upstream_networks",
-            conn_net,
-        )
-        conn_net.close()
-
-        net_df["norm_target"] = net_df["target_name"].apply(normalize_name)
-        matched_net = net_df[net_df["norm_target"] == norm_site_name]
-
-        for geom_blob in matched_net["geom"]:
-            if geom_blob:
-                geom = parse_gpkg_geom(geom_blob)
-                if geom:
-                    geom_wgs84 = ops.transform(transformer.transform, geom)
-                    geoms = (
-                        geom_wgs84.geoms
-                        if geom_wgs84.geom_type == "MultiLineString"
-                        else [geom_wgs84]
-                    )
-                    for g in geoms:
-                        coords = list(g.coords)
-                        river_lons.extend([c[0] for c in coords] + [None])
-                        river_lats.extend([c[1] for c in coords] + [None])
-    except Exception as e:
-        st.warning(f"River network load warning: {e}")
-
-    return site_csos, river_lons, river_lats
-
-
-def calculate_map_center_and_zoom(lats, lons):
-    """Calculates center lat/lon and zoom level to fit all network elements initially."""
-    valid_lats = [la for la in lats if la is not None and not np.isnan(la)]
-    valid_lons = [lo for lo in lons if lo is not None and not np.isnan(lo)]
-
-    if not valid_lats or not valid_lons:
-        return 55.0, -3.5, 9.5
-
-    min_lat, max_lat = min(valid_lats), max(valid_lats)
-    min_lon, max_lon = min(valid_lons), max(valid_lons)
-
-    center_lat = (min_lat + max_lat) / 2.0
-    center_lon = (min_lon + max_lon) / 2.0
-
-    max_diff = max(max_lat - min_lat, max_lon - min_lon)
-
-    if max_diff < 0.02:
-        zoom = 13.0
-    elif max_diff < 0.05:
-        zoom = 12.0
-    elif max_diff < 0.1:
-        zoom = 11.0
-    elif max_diff < 0.2:
-        zoom = 10.0
-    elif max_diff < 0.4:
-        zoom = 9.2
-    elif max_diff < 0.8:
-        zoom = 8.5
-    elif max_diff < 1.5:
-        zoom = 7.5
-    else:
-        zoom = 6.5
-
-    return center_lat, center_lon, zoom
-
 
 # Load dataset configured in code
 df = load_and_prepare_data(ACTIVE_PRED_FILE)
@@ -487,7 +347,7 @@ if CUSTOM_SITE_LIST and len(CUSTOM_SITE_LIST) > 0:
 else:
     site_list = all_available_sites
 
-# Initialize session state for initial load site
+# Initialize session state for initial load site and view mode
 if (
     "selected_site" not in st.session_state
     or st.session_state["selected_site"] not in site_list
@@ -496,6 +356,9 @@ if (
         st.session_state["selected_site"] = INITIAL_SITE
     else:
         st.session_state["selected_site"] = site_list[0]
+
+if "show_source_outputs" not in st.session_state:
+    st.session_state["show_source_outputs"] = False
 
 # ---------------------------------------------------------
 # 4. Compressed Sidebar Controls & Metrics
@@ -608,127 +471,197 @@ with st.sidebar.expander("ℹ️ Portal Disclaimer & Thresholds"):
     """)
 
 # ---------------------------------------------------------
-# 5. Dashboard View (Interactive Map & Inspector)
+# 5. Main Header & View Switcher
 # ---------------------------------------------------------
-st.title("UK Cryptosporidium Catchment Risk Portal")
-st.caption("Interactive Risk Predictions & Historical Water Intake Monitoring")
+col_title, col_toggle = st.columns([3.2, 1.0])
 
-col_map, col_chart = st.columns([1.5, 1.0])
+with col_title:
+    st.title("UK Cryptosporidium Catchment Risk Portal")
+    st.caption("Interactive Risk Predictions & Historical Water Intake Monitoring")
 
-with col_map:
-    st.subheader(f"Catchment Risk Levels ({selected_month})")
-    st.caption(
-        "💡 *Click any catchment area or marker on the map to inspect its trend.*"
-    )
+with col_toggle:
+    st.markdown("<div style='height: 1.5rem;'></div>", unsafe_allow_html=True)
+    if not st.session_state["show_source_outputs"]:
+        if st.button(
+            "📊 Source Outputs",
+            key="btn_source_outputs",
+            use_container_width=True,
+        ):
+            st.session_state["show_source_outputs"] = True
+            st.rerun()
+    else:
+        if st.button(
+            "🗺️ Return to UK risk map",
+            key="btn_return_map",
+            use_container_width=True,
+        ):
+            st.session_state["show_source_outputs"] = False
+            st.rerun()
 
-    risk_color_map = {
-        "High": "#E63946",
-        "Medium": "#FFB703",
-        "Low": "#2A9D8F",
-        "No Data": "#94A3B8",
-    }
-    category_order = ["High", "Medium", "Low", "No Data"]
+# ---------------------------------------------------------
+# 6. Conditional Main View: Source Outputs vs Map & Graph
+# ---------------------------------------------------------
+if st.session_state["show_source_outputs"]:
+    st.subheader(f"Source Outputs: {selected_site}")
+    dashboard_img_bytes = get_source_dashboard_image(selected_site)
+    if dashboard_img_bytes:
+        st.image(dashboard_img_bytes, use_container_width=True)
+    else:
+        st.info(
+            f"No `source_dashboard.png` found in `dashboard_v4_simple.zip` for **{selected_site}**."
+        )
+else:
+    col_map, col_chart = st.columns([1.5, 1.0])
 
-
-    if map_view_mode == "Catchment Polygons":
-        norm_overrides = {
-            normalize_name(k): v for k, v in SITE_BUFFER_OVERRIDES.items()
-        }
-        site_meta_unique = latest_df.drop_duplicates(subset=["Site"])
-        sites_tuples = tuple(
-            (
-                row["Site"],
-                row.get("Eastings", None),
-                row.get("Northings", None),
-                norm_overrides.get(normalize_name(row["Site"]), None),
-            )
-            for _, row in site_meta_unique.iterrows()
+    with col_map:
+        st.subheader(f"Catchment Risk Levels ({selected_month})")
+        st.caption(
+            "💡 *Click any catchment area or marker on the map to inspect its trend.*"
         )
 
-        features_by_site = load_catchment_polygons_from_coords(sites_tuples)
+        risk_color_map = {
+            "High": "#E63946",
+            "Medium": "#FFB703",
+            "Low": "#2A9D8F",
+            "No Data": "#94A3B8",
+        }
+        category_order = ["High", "Medium", "Low", "No Data"]
 
-        fig_map = go.Figure()
-
-        if features_by_site:
-            latest_df["area_sq_km"] = latest_df["Site"].map(
-                lambda s: features_by_site[s]["properties"]["area_sq_km"]
-                if s in features_by_site
-                else 0.0
-            )
-
-            latest_df_sorted = latest_df.sort_values(
-                "area_sq_km", ascending=False
-            )
-
-            for _, row in latest_df_sorted.iterrows():
-                site_name = row["Site"]
-                if site_name in features_by_site:
-                    risk_lvl = row["predicted_risk_level"]
-                    risk_score = row.get("predicted_risk", 0.0)
-                    color_hex = risk_color_map.get(risk_lvl, "#94A3B8")
-                    feat = features_by_site[site_name]
-
-                    single_geojson = {
-                        "type": "FeatureCollection",
-                        "features": [feat],
-                    }
-
-                    hover_txt = (
-                        f"<b>{site_name}</b><br>"
-                        f"Risk Level: <b>{risk_lvl}</b><br>"
-                        f"Predicted Conc: <b>{risk_score:.4f} oocysts/L</b>"
-                    )
-
-                    fig_map.add_trace(
-                        ChoroplethMapTrace(
-                            geojson=single_geojson,
-                            locations=[site_name],
-                            z=[1],
-                            colorscale=[[0, color_hex], [1, color_hex]],
-                            showscale=False,
-                            name=site_name,
-                            text=hover_txt,
-                            hoverinfo="text",
-                            customdata=[[site_name]],
-                        )
-                    )
-
-            fig_map.add_trace(
-                ScatterMapTrace(
-                    lat=latest_df_sorted["lat"],
-                    lon=latest_df_sorted["lon"],
-                    mode="markers",
-                    marker=dict(size=7, color="#1D3557"),
-                    customdata=latest_df_sorted[["Site"]].values,
-                    hoverinfo="skip",
-                    showlegend=False,
+        if map_view_mode == "Catchment Polygons":
+            norm_overrides = {
+                normalize_name(k): v for k, v in SITE_BUFFER_OVERRIDES.items()
+            }
+            site_meta_unique = latest_df.drop_duplicates(subset=["Site"])
+            sites_tuples = tuple(
+                (
+                    row["Site"],
+                    row.get("Eastings", None),
+                    row.get("Northings", None),
+                    norm_overrides.get(normalize_name(row["Site"]), None),
                 )
+                for _, row in site_meta_unique.iterrows()
             )
 
-            selected_row = latest_df[latest_df["Site"] == selected_site]
-            if not selected_row.empty:
+            features_by_site = load_catchment_polygons_from_coords(sites_tuples)
+
+            fig_map = go.Figure()
+
+            if features_by_site:
+                latest_df["area_sq_km"] = latest_df["Site"].map(
+                    lambda s: features_by_site[s]["properties"]["area_sq_km"]
+                    if s in features_by_site
+                    else 0.0
+                )
+
+                latest_df_sorted = latest_df.sort_values(
+                    "area_sq_km", ascending=False
+                )
+
+                for _, row in latest_df_sorted.iterrows():
+                    site_name = row["Site"]
+                    if site_name in features_by_site:
+                        risk_lvl = row["predicted_risk_level"]
+                        risk_score = row.get("predicted_risk", 0.0)
+                        color_hex = risk_color_map.get(risk_lvl, "#94A3B8")
+                        feat = features_by_site[site_name]
+
+                        single_geojson = {
+                            "type": "FeatureCollection",
+                            "features": [feat],
+                        }
+
+                        hover_txt = (
+                            f"<b>{site_name}</b><br>"
+                            f"Risk Level: <b>{risk_lvl}</b><br>"
+                            f"Predicted Conc: <b>{risk_score:.4f} oocysts/L</b>"
+                        )
+
+                        fig_map.add_trace(
+                            ChoroplethMapTrace(
+                                geojson=single_geojson,
+                                locations=[site_name],
+                                z=[1],
+                                colorscale=[[0, color_hex], [1, color_hex]],
+                                showscale=False,
+                                name=site_name,
+                                text=hover_txt,
+                                hoverinfo="text",
+                                customdata=[[site_name]],
+                            )
+                        )
+
                 fig_map.add_trace(
                     ScatterMapTrace(
-                        lat=selected_row["lat"],
-                        lon=selected_row["lon"],
+                        lat=latest_df_sorted["lat"],
+                        lon=latest_df_sorted["lon"],
                         mode="markers",
-                        marker=dict(size=12, color="black"),
+                        marker=dict(size=7, color="#1D3557"),
+                        customdata=latest_df_sorted[["Site"]].values,
                         hoverinfo="skip",
                         showlegend=False,
                     )
                 )
 
-            map_layout_kwargs = {
-                MAP_DICT_KEY: dict(
-                    style=base_map_style,
-                    center=dict(lat=54.5, lon=-3.0),
-                    zoom=5.2,
-                ),
-                "height": 680,
-                "showlegend": False,
-                "margin": dict(r=0, t=0, l=0, b=0),
-            }
-            fig_map.update_layout(**map_layout_kwargs)
+                selected_row = latest_df[latest_df["Site"] == selected_site]
+                if not selected_row.empty:
+                    fig_map.add_trace(
+                        ScatterMapTrace(
+                            lat=selected_row["lat"],
+                            lon=selected_row["lon"],
+                            mode="markers",
+                            marker=dict(size=12, color="black"),
+                            hoverinfo="skip",
+                            showlegend=False,
+                        )
+                    )
+
+                map_layout_kwargs = {
+                    MAP_DICT_KEY: dict(
+                        style=base_map_style,
+                        center=dict(lat=54.5, lon=-3.0),
+                        zoom=5.2,
+                    ),
+                    "height": 680,
+                    "showlegend": False,
+                    "margin": dict(r=0, t=0, l=0, b=0),
+                }
+                fig_map.update_layout(**map_layout_kwargs)
+
+            else:
+                if hasattr(px, "scatter_map"):
+                    fig_map = px.scatter_map(
+                        latest_df,
+                        lat="lat",
+                        lon="lon",
+                        color="predicted_risk_level",
+                        color_discrete_map=risk_color_map,
+                        category_orders={"predicted_risk_level": category_order},
+                        hover_name="Site",
+                        custom_data=["Site"],
+                        zoom=5.2,
+                        center={"lat": 54.5, "lon": -3.0},
+                        map_style=base_map_style,
+                    )
+                else:
+                    fig_map = px.scatter_mapbox(
+                        latest_df,
+                        lat="lat",
+                        lon="lon",
+                        color="predicted_risk_level",
+                        color_discrete_map=risk_color_map,
+                        category_orders={"predicted_risk_level": category_order},
+                        hover_name="Site",
+                        custom_data=["Site"],
+                        zoom=5.2,
+                        center={"lat": 54.5, "lon": -3.0},
+                        mapbox_style=base_map_style,
+                    )
+
+                fig_map.update_layout(
+                    height=680,
+                    showlegend=False,
+                    margin={"r": 0, "t": 0, "l": 0, "b": 0},
+                )
 
         else:
             if hasattr(px, "scatter_map"):
@@ -741,6 +674,12 @@ with col_map:
                     category_orders={"predicted_risk_level": category_order},
                     hover_name="Site",
                     custom_data=["Site"],
+                    hover_data={
+                        "predicted_risk_level": True,
+                        "predicted_risk": ":.4f",
+                        "lat": False,
+                        "lon": False,
+                    },
                     zoom=5.2,
                     center={"lat": 54.5, "lon": -3.0},
                     map_style=base_map_style,
@@ -755,9 +694,34 @@ with col_map:
                     category_orders={"predicted_risk_level": category_order},
                     hover_name="Site",
                     custom_data=["Site"],
+                    hover_data={
+                        "predicted_risk_level": True,
+                        "predicted_risk": ":.4f",
+                        "lat": False,
+                        "lon": False,
+                    },
                     zoom=5.2,
                     center={"lat": 54.5, "lon": -3.0},
                     mapbox_style=base_map_style,
+                )
+
+            fig_map.update_traces(
+                marker={"size": 14, "opacity": 0.85},
+                unselected={"marker": {"opacity": 0.85}},
+                selected={"marker": {"opacity": 0.85}},
+            )
+
+            selected_row = latest_df[latest_df["Site"] == selected_site]
+            if not selected_row.empty:
+                fig_map.add_trace(
+                    ScatterMapTrace(
+                        lat=selected_row["lat"],
+                        lon=selected_row["lon"],
+                        mode="markers",
+                        marker=dict(size=6, color="black"),
+                        hoverinfo="skip",
+                        showlegend=False,
+                    )
                 )
 
             fig_map.update_layout(
@@ -766,423 +730,189 @@ with col_map:
                 margin={"r": 0, "t": 0, "l": 0, "b": 0},
             )
 
-    else:
-        if hasattr(px, "scatter_map"):
-            fig_map = px.scatter_map(
-                latest_df,
-                lat="lat",
-                lon="lon",
-                color="predicted_risk_level",
-                color_discrete_map=risk_color_map,
-                category_orders={"predicted_risk_level": category_order},
-                hover_name="Site",
-                custom_data=["Site"],
-                hover_data={
-                    "predicted_risk_level": True,
-                    "predicted_risk": ":.4f",
-                    "lat": False,
-                    "lon": False,
-                },
-                zoom=5.2,
-                center={"lat": 54.5, "lon": -3.0},
-                map_style=base_map_style,
-            )
-        else:
-            fig_map = px.scatter_mapbox(
-                latest_df,
-                lat="lat",
-                lon="lon",
-                color="predicted_risk_level",
-                color_discrete_map=risk_color_map,
-                category_orders={"predicted_risk_level": category_order},
-                hover_name="Site",
-                custom_data=["Site"],
-                hover_data={
-                    "predicted_risk_level": True,
-                    "predicted_risk": ":.4f",
-                    "lat": False,
-                    "lon": False,
-                },
-                zoom=5.2,
-                center={"lat": 54.5, "lon": -3.0},
-                mapbox_style=base_map_style,
-            )
-
-        fig_map.update_traces(
-            marker={"size": 14, "opacity": 0.85},
-            unselected={"marker": {"opacity": 0.85}},
-            selected={"marker": {"opacity": 0.85}},
+        map_event = st.plotly_chart(
+            fig_map,
+            use_container_width=True,
+            on_select="rerun",
+            selection_mode="points",
+            key="map_plot",
         )
 
-        selected_row = latest_df[latest_df["Site"] == selected_site]
-        if not selected_row.empty:
-            fig_map.add_trace(
-                ScatterMapTrace(
-                    lat=selected_row["lat"],
-                    lon=selected_row["lon"],
-                    mode="markers",
-                    marker=dict(size=6, color="black"),
-                    hoverinfo="skip",
-                    showlegend=False,
+        if (
+            map_event
+            and "selection" in map_event
+            and map_event["selection"].get("points")
+        ):
+            points = map_event["selection"]["points"]
+            if points and "customdata" in points[0]:
+                clicked_site = points[0]["customdata"][0]
+                if clicked_site != st.session_state["selected_site"]:
+                    st.session_state["selected_site"] = clicked_site
+                    st.rerun()
+
+    with col_chart:
+        st.subheader(f"Site Risk Inspector: {selected_site}")
+
+        graph_type = st.radio(
+            "Select Graph Display Mode:",
+            ["Heatmap (Risk Levels)", "Line Chart (Concentrations)"],
+            horizontal=True,
+            key="graph_type_selector",
+        )
+
+        site_df = df[df["Site"] == selected_site].sort_values("YearMonth")
+
+        with st.expander("⚙️ Chart Range Settings"):
+            use_manual_x = st.checkbox(
+                "Override Date Range (X-Axis)", value=False
+            )
+            if use_manual_x:
+                cx1, cx2 = st.columns(2)
+                x_min = cx1.text_input("Start Month (YYYY-MM)", value="2018-01")
+                x_max = cx2.text_input("End Month (YYYY-MM)", value="2023-12")
+                if x_min and x_max:
+                    site_df = site_df[
+                        (site_df["YearMonth"] >= x_min)
+                        & (site_df["YearMonth"] <= x_max)
+                    ]
+
+            if graph_type == "Line Chart (Concentrations)":
+                use_manual_y = st.checkbox("Override Y-Axis Range", value=False)
+                if use_manual_y:
+                    cy1, cy2 = st.columns(2)
+                    y_min = cy1.number_input("Y Min", value=0.0, step=0.05)
+                    y_max = cy2.number_input("Y Max", value=1.0, step=0.1)
+                else:
+                    use_manual_y = False
+
+        if graph_type == "Heatmap (Risk Levels)":
+            risk_num_map = {"No Data": 0, "Low": 1, "Medium": 2, "High": 3}
+            x_months = site_df["YearMonth"].tolist()
+
+            z_pred = [
+                risk_num_map.get(lvl, 0) for lvl in site_df["predicted_risk_level"]
+            ]
+            obs_col = (
+                site_df["observed_risk_level"]
+                if "observed_risk_level" in site_df.columns
+                else ["No Data"] * len(site_df)
+            )
+            z_obs = [risk_num_map.get(lvl, 0) for lvl in obs_col]
+
+            z_matrix = [z_pred, z_obs]
+            y_labels = ["Predicted Risk", "Observed Risk"]
+
+            text_pred = [
+                f"<b>Predicted Risk</b><br>Month: {m}<br>Level: {lvl}"
+                for m, lvl in zip(x_months, site_df["predicted_risk_level"])
+            ]
+            text_obs = [
+                f"<b>Observed Risk</b><br>Month: {m}<br>Level: {lvl}"
+                for m, lvl in zip(x_months, obs_col)
+            ]
+            hover_matrix = [text_pred, text_obs]
+
+            discrete_colorscale = [
+                [0.00, "#94A3B8"],
+                [0.25, "#94A3B8"],
+                [0.25, "#2A9D8F"],
+                [0.50, "#2A9D8F"],
+                [0.50, "#FFB703"],
+                [0.75, "#FFB703"],
+                [0.75, "#E63946"],
+                [1.00, "#E63946"],
+            ]
+
+            fig_chart = go.Figure(
+                data=go.Heatmap(
+                    z=z_matrix,
+                    x=x_months,
+                    y=y_labels,
+                    hoverinfo="text",
+                    text=hover_matrix,
+                    colorscale=discrete_colorscale,
+                    zmin=0,
+                    zmax=3,
+                    showscale=False,
+                    xgap=2,
+                    ygap=6,
                 )
             )
 
-        fig_map.update_layout(
-            height=680,
-            showlegend=False,
-            margin={"r": 0, "t": 0, "l": 0, "b": 0},
-        )
-
-    map_event = st.plotly_chart(
-        fig_map,
-        use_container_width=True,
-        on_select="rerun",
-        selection_mode="points",
-        key="map_plot",
-    )
-
-    if (
-        map_event
-        and "selection" in map_event
-        and map_event["selection"].get("points")
-    ):
-        points = map_event["selection"]["points"]
-        if points and "customdata" in points[0]:
-            clicked_site = points[0]["customdata"][0]
-            if clicked_site != st.session_state["selected_site"]:
-                st.session_state["selected_site"] = clicked_site
-                st.rerun()
-
-with col_chart:
-    st.subheader(f"Site Risk Inspector: {selected_site}")
-
-    graph_type = st.radio(
-        "Select Graph Display Mode:",
-        ["Heatmap (Risk Levels)", "Line Chart (Concentrations)"],
-        horizontal=True,
-        key="graph_type_selector",
-    )
-
-    site_df = df[df["Site"] == selected_site].sort_values("YearMonth")
-
-    with st.expander("⚙️ Chart Range Settings"):
-        use_manual_x = st.checkbox(
-            "Override Date Range (X-Axis)", value=False
-        )
-        if use_manual_x:
-            cx1, cx2 = st.columns(2)
-            x_min = cx1.text_input("Start Month (YYYY-MM)", value="2018-01")
-            x_max = cx2.text_input("End Month (YYYY-MM)", value="2023-12")
-            if x_min and x_max:
-                site_df = site_df[
-                    (site_df["YearMonth"] >= x_min)
-                    & (site_df["YearMonth"] <= x_max)
-                ]
-
-        if graph_type == "Line Chart (Concentrations)":
-            use_manual_y = st.checkbox("Override Y-Axis Range", value=False)
-            if use_manual_y:
-                cy1, cy2 = st.columns(2)
-                y_min = cy1.number_input("Y Min", value=0.0, step=0.05)
-                y_max = cy2.number_input("Y Max", value=1.0, step=0.1)
-            else:
-                use_manual_y = False
-
-    if graph_type == "Heatmap (Risk Levels)":
-        risk_num_map = {"No Data": 0, "Low": 1, "Medium": 2, "High": 3}
-        x_months = site_df["YearMonth"].tolist()
-
-        z_pred = [
-            risk_num_map.get(lvl, 0) for lvl in site_df["predicted_risk_level"]
-        ]
-        obs_col = (
-            site_df["observed_risk_level"]
-            if "observed_risk_level" in site_df.columns
-            else ["No Data"] * len(site_df)
-        )
-        z_obs = [risk_num_map.get(lvl, 0) for lvl in obs_col]
-
-        z_matrix = [z_pred, z_obs]
-        y_labels = ["Predicted Risk", "Observed Risk"]
-
-        text_pred = [
-            f"<b>Predicted Risk</b><br>Month: {m}<br>Level: {lvl}"
-            for m, lvl in zip(x_months, site_df["predicted_risk_level"])
-        ]
-        text_obs = [
-            f"<b>Observed Risk</b><br>Month: {m}<br>Level: {lvl}"
-            for m, lvl in zip(x_months, obs_col)
-        ]
-        hover_matrix = [text_pred, text_obs]
-
-        discrete_colorscale = [
-            [0.00, "#94A3B8"],
-            [0.25, "#94A3B8"],
-            [0.25, "#2A9D8F"],
-            [0.50, "#2A9D8F"],
-            [0.50, "#FFB703"],
-            [0.75, "#FFB703"],
-            [0.75, "#E63946"],
-            [1.00, "#E63946"],
-        ]
-
-        fig_chart = go.Figure(
-            data=go.Heatmap(
-                z=z_matrix,
-                x=x_months,
-                y=y_labels,
-                hoverinfo="text",
-                text=hover_matrix,
-                colorscale=discrete_colorscale,
-                zmin=0,
-                zmax=3,
-                showscale=False,
-                xgap=2,
-                ygap=6,
+            fig_chart.update_layout(
+                title=dict(
+                    text=f"Risk Level Timeline: {selected_site}", pad=dict(b=15)
+                ),
+                xaxis=dict(title="Year / Month", type="category", tickangle=-45),
+                yaxis=dict(autorange="reversed"),
+                template="plotly_white",
+                height=300,
+                showlegend=False,
+                margin=dict(t=60, b=50, l=20, r=20),
             )
-        )
 
-        fig_chart.update_layout(
-            title=dict(
-                text=f"Risk Level Timeline: {selected_site}", pad=dict(b=15)
-            ),
-            xaxis=dict(title="Year / Month", type="category", tickangle=-45),
-            yaxis=dict(autorange="reversed"),
-            template="plotly_white",
-            height=300,
-            showlegend=False,
-            margin=dict(t=60, b=50, l=20, r=20),
-        )
-
-    else:
-        fig_chart = go.Figure()
-        fig_chart.add_trace(
-            go.Scatter(
-                x=site_df["YearMonth"],
-                y=site_df["predicted_risk"],
-                mode="lines+markers",
-                name="Predicted Risk",
-                line=dict(color="#2563EB", width=2.5),
-            )
-        )
-
-        if "observed_risk" in site_df.columns:
+        else:
+            fig_chart = go.Figure()
             fig_chart.add_trace(
                 go.Scatter(
                     x=site_df["YearMonth"],
-                    y=site_df["observed_risk"],
+                    y=site_df["predicted_risk"],
                     mode="lines+markers",
-                    name="Observed Risk",
-                    line=dict(color="#475569", width=2, dash="dot"),
+                    name="Predicted Risk",
+                    line=dict(color="#2563EB", width=2.5),
                 )
             )
 
-        line_layout = dict(
-            title=dict(
-                text=f"Risk Score Trend: {selected_site}", pad=dict(b=15)
-            ),
-            xaxis_title="Year / Month",
-            yaxis_title="Mean Crypto conc (oocysts/L)",
-            hovermode="x unified",
-            template="plotly_white",
-            height=350,
-            margin=dict(t=80, b=40, l=20, r=20),
-            legend=dict(
-                orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1
-            ),
-        )
-
-        if "use_manual_y" in locals() and use_manual_y:
-            line_layout["yaxis"] = dict(
-                title="Mean Crypto conc (oocysts/L)", range=[y_min, y_max]
-            )
-
-        fig_chart.update_layout(**line_layout)
-
-    st.plotly_chart(fig_chart, use_container_width=True)
-
-    latest_site_row = site_df[site_df["YearMonth"] == selected_month]
-    if not latest_site_row.empty:
-        curr_pred = latest_site_row["predicted_risk_level"].values[0]
-        curr_model = (
-            latest_site_row["Selected_Model"].values[0]
-            if "Selected_Model" in latest_site_row.columns
-            else "Adaptive"
-        )
-        st.info(
-            f"**Latest Status ({selected_month}):** Risk Level = **{curr_pred}** | Selected Model = **{curr_model}**"
-        )
-
-# ---------------------------------------------------------
-# 6. Upstream River Network & CSO Spatial Inspector
-# ---------------------------------------------------------
-st.divider()
-st.subheader(
-    f"🌊 Upstream Catchment Network & Contributing CSOs: {selected_site}"
-)
-st.caption(
-    "Interactive spatial view showing the intake location, upstream river channels, and High/Medium impact Combined Sewer Overflows (CSOs)."
-)
-
-site_csos, river_lons, river_lats = get_site_spatial_data(
-    selected_site, amber_thresh=amber_thresh, red_thresh=red_thresh
-)
-
-if not site_csos.empty:
-    high_med_csos = site_csos[site_csos["Gain_Percent"] >= amber_thresh].copy()
-else:
-    high_med_csos = pd.DataFrame()
-
-if river_lons or not high_med_csos.empty:
-    fig_cso_map = go.Figure()
-
-    if river_lons:
-        fig_cso_map.add_trace(
-            ScatterMapTrace(
-                lon=river_lons,
-                lat=river_lats,
-                mode="lines",
-                line=dict(width=2.5, color="#1D3557"),
-                name="Upstream River Network",
-                hoverinfo="none",
-            )
-        )
-
-    selected_row = latest_df[latest_df["Site"] == selected_site]
-    intake_lat, intake_lon = None, None
-    if not selected_row.empty:
-        intake_lat = selected_row["lat"].values[0]
-        intake_lon = selected_row["lon"].values[0]
-        fig_cso_map.add_trace(
-            ScatterMapTrace(
-                lon=[intake_lon],
-                lat=[intake_lat],
-                mode="markers",
-                marker=dict(size=14, color="#1D3557"),
-                name="Water Intake",
-                text=f"<b>Target Intake:</b> {selected_site}",
-                hoverinfo="text",
-            )
-        )
-
-    cso_color_map = {
-        "Red (High Impact)": "#E63946",
-        "Amber (Moderate Impact)": "#FFB703",
-    }
-
-    if not high_med_csos.empty:
-        for level, df_group in high_med_csos.groupby("Impact_Level"):
-            permit_ids = (
-                df_group["permit_number"].astype(str)
-                if "permit_number" in df_group.columns
-                else df_group["canonical_cso_id"].astype(str)
-            )
-
-            hover_txt = (
-                "<b>Permit No / CSO ID: "
-                + permit_ids
-                + "</b><br>"
-                + "Name: "
-                + df_group["canonical_name"].astype(str)
-                + "<br>"
-                + "Company: "
-                + df_group["company"].astype(str)
-                + "<br>"
-                + "Model Gain Impact: "
-                + df_group["Gain_Percent"].round(3).astype(str)
-                + "%"
-            )
-
-            fig_cso_map.add_trace(
-                ScatterMapTrace(
-                    lon=df_group["lon"],
-                    lat=df_group["lat"],
-                    mode="markers",
-                    marker=dict(
-                        size=13 if "High" in level else 10,
-                        color=cso_color_map.get(level, "#FFB703"),
-                    ),
-                    name=level,
-                    text=hover_txt,
-                    hoverinfo="text",
+            if "observed_risk" in site_df.columns:
+                fig_chart.add_trace(
+                    go.Scatter(
+                        x=site_df["YearMonth"],
+                        y=site_df["observed_risk"],
+                        mode="lines+markers",
+                        name="Observed Risk",
+                        line=dict(color="#475569", width=2, dash="dot"),
+                    )
                 )
+
+            line_layout = dict(
+                title=dict(
+                    text=f"Risk Score Trend: {selected_site}", pad=dict(b=15)
+                ),
+                xaxis_title="Year / Month",
+                yaxis_title="Mean Crypto conc (oocysts/L)",
+                hovermode="x unified",
+                template="plotly_white",
+                height=350,
+                margin=dict(t=80, b=40, l=20, r=20),
+                legend=dict(
+                    orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1
+                ),
             )
 
-    all_lats = list(river_lats)
-    all_lons = list(river_lons)
-    if not high_med_csos.empty:
-        all_lats.extend(high_med_csos["lat"].tolist())
-        all_lons.extend(high_med_csos["lon"].tolist())
-    if intake_lat is not None:
-        all_lats.append(intake_lat)
-        all_lons.append(intake_lon)
+            if "use_manual_y" in locals() and use_manual_y:
+                line_layout["yaxis"] = dict(
+                    title="Mean Crypto conc (oocysts/L)", range=[y_min, y_max]
+                )
 
-    c_lat, c_lon, initial_zoom = calculate_map_center_and_zoom(
-        all_lats, all_lons
-    )
+            fig_chart.update_layout(**line_layout)
 
-    map_config = {
-        "style": base_map_style,
-        "center": dict(lat=c_lat, lon=c_lon),
-        "zoom": initial_zoom,
-    }
+        st.plotly_chart(fig_chart, use_container_width=True)
 
-    layout_kwargs = {
-        MAP_DICT_KEY: map_config,
-        "margin": dict(l=0, r=0, t=0, b=0),
-        "height": 420,
-        "legend": dict(
-            yanchor="top",
-            y=0.98,
-            xanchor="left",
-            x=0.01,
-            bgcolor="rgba(255, 255, 255, 0.8)",
-        ),
-    }
-
-    fig_cso_map.update_layout(**layout_kwargs)
-
-    st.plotly_chart(
-        fig_cso_map,
-        use_container_width=True,
-        config={
-            "scrollZoom": True,
-            "displayModeBar": True,
-        },
-    )
-
-    if not high_med_csos.empty:
-        with st.expander(
-            "📋 View Contributing High & Medium Impact CSO Breakdown"
-        ):
-            cso_display = high_med_csos[
-                [
-                    "canonical_cso_id",
-                    "canonical_name",
-                    "company",
-                    "Gain_Percent",
-                    "Impact_Level",
-                ]
-            ].sort_values("Gain_Percent", ascending=False)
-            cso_display.columns = [
-                "Permit / CSO ID",
-                "CSO Station Name",
-                "Water Company",
-                "Model Gain %",
-                "Impact Level",
-            ]
-            st.dataframe(cso_display, use_container_width=True)
-    else:
-        st.info(
-            f"ℹ️ Upstream river channels displayed. No high or medium impact CSOs (≥ {amber_thresh}% gain) identified for intake site: **{selected_site}**."
-        )
-else:
-    st.info(
-        f"No upstream network or CSO features found for intake site: **{selected_site}**."
-    )
+        latest_site_row = site_df[site_df["YearMonth"] == selected_month]
+        if not latest_site_row.empty:
+            curr_pred = latest_site_row["predicted_risk_level"].values[0]
+            curr_model = (
+                latest_site_row["Selected_Model"].values[0]
+                if "Selected_Model" in latest_site_row.columns
+                else "Adaptive"
+            )
+            st.info(
+                f"**Latest Status ({selected_month}):** Risk Level = **{curr_pred}** | Selected Model = **{curr_model}**"
+            )
 
 # ---------------------------------------------------------
 # 7. Footer / Active CSV File Indicator
 # ---------------------------------------------------------
 st.divider()
 st.caption(f"📁 **Data Source File:** `{ACTIVE_PRED_FILE}`")
+```[cite: 2, 3]
