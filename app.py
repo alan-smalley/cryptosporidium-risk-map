@@ -25,7 +25,9 @@ else:
 # ---------------------------------------------------------
 # Switch prediction CSV source here in code:
 # ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels.csv"
-ACTIVE_PRED_FILE = "demo_data_v3.csv"
+# ACTIVE_PRED_FILE = "demo_data_v3.csv"
+ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels - voting_method.csv"
+
 
 INITIAL_SITE = "River_Lee_Girling"
 
