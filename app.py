@@ -24,12 +24,12 @@ else:
 # Code-Level Data Source & Site Selection Configuration
 # ---------------------------------------------------------
 # Switch prediction CSV source here in code:
-# ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels.csv"
+ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels.csv"
 # ACTIVE_PRED_FILE = "demo_data_v3.csv"
-ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels - voting_method.csv"
+# ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels - voting_method.csv"
 
 
-INITIAL_SITE = "River_Lee_Girling"
+INITIAL_SITE = "River_Thames_Farmoor"
 
 DEFAULT_RIVER_BUFFER_M = 1800
 DEFAULT_FALLBACK_BUFFER_M = 4000
@@ -198,7 +198,7 @@ def normalize_name(s):
 
 
 @st.cache_data
-def get_source_dashboard_image(site_name, zip_path="dashboard_v4_simple.zip"):
+def get_source_dashboard_image(site_name, zip_path="dashboard_v4_simple_basemap.zip"):
     """Extracts source_dashboard.png bytes for the selected site from the ZIP archive."""
     if not os.path.exists(zip_path):
         return None
