@@ -334,7 +334,7 @@ def load_catchment_polygons_from_coords(sites_tuples):
 
 
 def apply_adaptive_time_axis(fig, x_months, chart_height):
-    """Applies unified single-letter month labels, year sub-labels, and year divider ticks."""
+    """Applies unified single-letter month labels, year sub-labels, and full-height year dividers."""
     n = len(x_months)
     if n == 0:
         return
@@ -385,18 +385,18 @@ def apply_adaptive_time_axis(fig, x_months, chart_height):
         else:
             year_spans[yr][1] = idx
 
-    # Calculate paper-relative vertical coordinates so divider line height matches font height
-    font_px = 11.0
-    line_h_paper = font_px / float(chart_height)
+    # Span the vertical divider across ~3 text lines (~34px) from the axis baseline through the year row
+    line_px = 34.0
+    line_h_paper = line_px / float(chart_height)
     if step is not None:
-        yr_y = -0.13
-        div_y1 = -0.105
+        yr_y = -0.105
+        div_y1 = 0.0
         div_y0 = div_y1 - line_h_paper
         bottom_margin = 55
     else:
-        yr_y = -0.05
-        div_y1 = -0.025
-        div_y0 = div_y1 - line_h_paper
+        yr_y = -0.04
+        div_y1 = 0.0
+        div_y0 = div_y1 - (18.0 / float(chart_height))
         bottom_margin = 38
 
     sorted_years = list(year_spans.keys())
@@ -424,7 +424,7 @@ def apply_adaptive_time_axis(fig, x_months, chart_height):
                 font=dict(size=11, color="#334155"),
             )
 
-        # Add a short vertical divider line (same height as year font) between years
+        # Add a vertical divider line spanning from the month row down through the year row
         if i > 0:
             boundary_x = start_idx - 0.5
             fig.add_shape(
@@ -435,7 +435,7 @@ def apply_adaptive_time_axis(fig, x_months, chart_height):
                 y1=div_y1,
                 xref="x",
                 yref="paper",
-                line=dict(color="#64748B", width=1.2),
+                line=dict(color="#94A3B8", width=1.2),
             )
 
     fig.update_xaxes(
@@ -451,6 +451,7 @@ def apply_adaptive_time_axis(fig, x_months, chart_height):
         title_text="",
     )
     fig.update_layout(margin=dict(b=bottom_margin))
+
 
 
 # Load dataset configured in code
