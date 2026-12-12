@@ -388,16 +388,17 @@ def apply_adaptive_time_axis(fig, x_months, chart_height):
     # Span the vertical divider across ~3 text lines (~34px) from the axis baseline through the year row
     line_px = 34.0
     line_h_paper = line_px / float(chart_height)
+    # Span downward from the top of the month row (-0.02) to the bottom of the year row
     if step is not None:
         yr_y = -0.105
-        div_y1 = 0.0
-        div_y0 = div_y1 - line_h_paper
-        bottom_margin = 55
+        div_y1 = -0.02
+        div_y0 = div_y1 - (48.0 / float(chart_height))
+        bottom_margin = 60
     else:
         yr_y = -0.04
-        div_y1 = 0.0
-        div_y0 = div_y1 - (18.0 / float(chart_height))
-        bottom_margin = 38
+        div_y1 = -0.02
+        div_y0 = div_y1 - (22.0 / float(chart_height))
+        bottom_margin = 42
 
     sorted_years = list(year_spans.keys())
     for i, yr in enumerate(sorted_years):
