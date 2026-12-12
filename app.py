@@ -28,7 +28,6 @@ ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels.csv"
 # ACTIVE_PRED_FILE = "demo_data_v3.csv"
 # ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels - voting_method.csv"
 
-
 INITIAL_SITE = "River_Thames_Farmoor"
 
 DEFAULT_RIVER_BUFFER_M = 1800
@@ -334,6 +333,126 @@ def load_catchment_polygons_from_coords(sites_tuples):
     return features_by_site
 
 
+def apply_adaptive_time_axis(fig, x_months, chart_height):
+    """Applies unified single-letter month labels, year sub-labels, and year divider ticks."""
+    n = len(x_months)
+    if n == 0:
+        return
+
+    month_letters = {
+        "01": "J",
+        "02": "F",
+        "03": "M",
+        "04": "A",
+        "05": "M",
+        "06": "J",
+        "07": "J",
+        "08": "A",
+        "09": "S",
+        "10": "O",
+        "11": "N",
+        "12": "D",
+    }
+
+    # Proportionally thin month labels based on total visible months
+    if n <= 18:
+        step = 1
+    elif n <= 36:
+        step = 2
+    elif n <= 60:
+        step = 3
+    else:
+        step = None  # Omit month letters for long multi-year spans
+
+    tick_vals = []
+    tick_text = []
+
+    if step is not None:
+        for ym in x_months:
+            parts = str(ym).split("-")
+            m_str = parts[1] if len(parts) > 1 else "01"
+            m_num = int(m_str)
+            if (m_num - 1) % step == 0:
+                tick_vals.append(ym)
+                tick_text.append(month_letters.get(m_str, ""))
+
+    # Group consecutive indices by year to place centered year labels & vertical separators
+    year_spans = {}
+    for idx, ym in enumerate(x_months):
+        yr = str(ym).split("-")[0]
+        if yr not in year_spans:
+            year_spans[yr] = [idx, idx]
+        else:
+            year_spans[yr][1] = idx
+
+    # Calculate paper-relative vertical coordinates so divider line height matches font height
+    font_px = 11.0
+    line_h_paper = font_px / float(chart_height)
+    if step is not None:
+        yr_y = -0.13
+        div_y1 = -0.105
+        div_y0 = div_y1 - line_h_paper
+        bottom_margin = 55
+    else:
+        yr_y = -0.05
+        div_y1 = -0.025
+        div_y0 = div_y1 - line_h_paper
+        bottom_margin = 38
+
+    sorted_years = list(year_spans.keys())
+    for i, yr in enumerate(sorted_years):
+        start_idx, end_idx = year_spans[yr]
+        mid_x = (start_idx + end_idx) / 2.0
+        span_len = end_idx - start_idx + 1
+
+        # Hide partial edge-year text only when overcrowded and clipped to 1-2 months
+        if len(sorted_years) > 6 and span_len < 3 and (i == 0 or i == len(sorted_years) - 1):
+            yr_label = ""
+        else:
+            yr_label = yr
+
+        if yr_label:
+            fig.add_annotation(
+                x=mid_x,
+                y=yr_y,
+                xref="x",
+                yref="paper",
+                text=yr_label,
+                showarrow=False,
+                xanchor="center",
+                yanchor="top",
+                font=dict(size=11, color="#334155"),
+            )
+
+        # Add a short vertical divider line (same height as year font) between years
+        if i > 0:
+            boundary_x = start_idx - 0.5
+            fig.add_shape(
+                type="line",
+                x0=boundary_x,
+                x1=boundary_x,
+                y0=div_y0,
+                y1=div_y1,
+                xref="x",
+                yref="paper",
+                line=dict(color="#64748B", width=1.2),
+            )
+
+    fig.update_xaxes(
+        type="category",
+        categoryorder="array",
+        categoryarray=x_months,
+        range=[-0.5, n - 0.5],
+        tickmode="array",
+        tickvals=tick_vals,
+        ticktext=tick_text,
+        tickangle=0,
+        tickfont=dict(size=10, color="#475569"),
+        title_text="",
+    )
+    fig.update_layout(margin=dict(b=bottom_margin))
+
+
 # Load dataset configured in code
 df = load_and_prepare_data(ACTIVE_PRED_FILE)
 
@@ -510,7 +629,7 @@ if st.session_state["show_source_outputs"]:
         st.image(dashboard_img_bytes, use_container_width=True)
     else:
         st.info(
-            f"No `source_dashboard.png` found in `dashboard_v4_simple.zip` for **{selected_site}**."
+            f"No `source_dashboard.png` found in `dashboard_v4_simple_basemap.zip` for **{selected_site}**."
         )
 else:
     col_map, col_chart = st.columns([1.5, 1.0])
@@ -787,9 +906,11 @@ else:
                 else:
                     use_manual_y = False
 
+        x_months = site_df["YearMonth"].tolist()
+
         if graph_type == "Heatmap (Risk Levels)":
+            chart_height = 315
             risk_num_map = {"No Data": 0, "Low": 1, "Medium": 2, "High": 3}
-            x_months = site_df["YearMonth"].tolist()
 
             z_pred = [
                 risk_num_map.get(lvl, 0) for lvl in site_df["predicted_risk_level"]
@@ -845,19 +966,20 @@ else:
                 title=dict(
                     text=f"Risk Level Timeline: {selected_site}", pad=dict(b=15)
                 ),
-                xaxis=dict(title="Year / Month", type="category", tickangle=-45),
                 yaxis=dict(autorange="reversed"),
                 template="plotly_white",
-                height=300,
+                height=chart_height,
                 showlegend=False,
-                margin=dict(t=60, b=50, l=20, r=20),
+                margin=dict(t=60, b=55, l=20, r=20),
             )
+            apply_adaptive_time_axis(fig_chart, x_months, chart_height)
 
         else:
+            chart_height = 365
             fig_chart = go.Figure()
             fig_chart.add_trace(
                 go.Scatter(
-                    x=site_df["YearMonth"],
+                    x=x_months,
                     y=site_df["predicted_risk"],
                     mode="lines+markers",
                     name="Predicted Risk",
@@ -868,7 +990,7 @@ else:
             if "observed_risk" in site_df.columns:
                 fig_chart.add_trace(
                     go.Scatter(
-                        x=site_df["YearMonth"],
+                        x=x_months,
                         y=site_df["observed_risk"],
                         mode="lines+markers",
                         name="Observed Risk",
@@ -880,12 +1002,11 @@ else:
                 title=dict(
                     text=f"Risk Score Trend: {selected_site}", pad=dict(b=15)
                 ),
-                xaxis_title="Year / Month",
                 yaxis_title="Mean Crypto conc (oocysts/L)",
                 hovermode="x unified",
                 template="plotly_white",
-                height=350,
-                margin=dict(t=80, b=40, l=20, r=20),
+                height=chart_height,
+                margin=dict(t=80, b=55, l=20, r=20),
                 legend=dict(
                     orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1
                 ),
@@ -897,6 +1018,7 @@ else:
                 )
 
             fig_chart.update_layout(**line_layout)
+            apply_adaptive_time_axis(fig_chart, x_months, chart_height)
 
         st.plotly_chart(fig_chart, use_container_width=True)
 
