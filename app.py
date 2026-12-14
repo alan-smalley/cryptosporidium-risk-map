@@ -59,7 +59,7 @@ SITES_TO_DISPLAY = [
     "River_Ouse_York"
     "River_Rother_Hardham"
     "River_Rother_Robertsbridge"
-    "River_Severn_Shelton"
+    #"River_Severn_Shelton"
     #"River_Severn_TrimpleyWTW"
     "River_Stour_Langham"
     "River_Tay_Perth"
