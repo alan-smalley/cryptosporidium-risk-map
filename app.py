@@ -24,8 +24,8 @@ else:
 # Code-Level Data Source & Site Selection Configuration
 # ---------------------------------------------------------
 # Switch prediction CSV source here in code:
-ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels.csv"
-# ACTIVE_PRED_FILE = "demo_data_v3.csv"
+# ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels.csv"
+ACTIVE_PRED_FILE = "demo_data_v3.csv"
 # ACTIVE_PRED_FILE = "compiled_site_adaptive_predictions_with_risk_levels - voting_method.csv"
 
 INITIAL_SITE = "River_Thames_Farmoor"
@@ -40,7 +40,7 @@ SITE_BUFFER_OVERRIDES = {
 }
 
 ENABLE_CUSTOM_SITE_FILTER = True #False
-
+"""
 SITES_TO_DISPLAY = [
     "River_Blackwater_Langford",
     "River_Bure_Belaugh",
@@ -78,6 +78,63 @@ SITES_TO_DISPLAY = [
     "River_Wissey_StokeFerry",
     "SurfaceWater_LOUTH_CANAL_INPUT_TO_COVENHAM_RESERVOIR",
     ]
+"""
+
+SITES_TO_DISPLAY = [
+    "River_Deveron_TurriffMuiresk",
+    "River_Ugie_Forehill",
+    "River_Deveron_CairnfordBridgeHuntly",
+    "Allt_a_Choire_Burn_Tomnavoulin",
+    "River_Dee_Invercannie",
+    "River_Tay_Perth",
+    "River_Wear_Lumley",
+    "River_Gelt",
+    "River_Eden",
+    "River_Duddon",
+    "River_Dee_3",
+    "River_Dee_2",
+    "River_Esk_Whitby",
+    "River_Ure_Masham",
+    "River_Ouse_York",
+    "River_Hull_Driffield",
+    "River_Derwent_Elvington_2",
+    "River_Derwent_Wressle",
+    "Afon_Ddu_BrynCowlyd",
+    "River_Dee_1",
+    "River_Teifi_Llechryd",
+    "River_Severn_Shelton",
+    #"River_Severn_TrimpleyWTW",
+    "River_Bure_Belaugh",
+    "River_Wensum_Costessey",
+    "River_Nar_Marham",
+    "River_Wensum_Heigham",
+    "River_Wissey_StokeFerry",
+    "River_Waveney",
+    "River_Great_Ouse_GrafhamSystem",
+    "River_Great_Ouse_Bedford",
+    "River_Stour_Langham",
+    "River_Blackwater_Langford",
+    "River_Lee_NewGauge",
+    "River_Chelmer_Langford",
+    "River_Lee_Girling",
+    "River_Cherwell_Grimsbury",
+    "River_Great_Ouse_Foxcote",
+    "River_Thames_Farmoor",
+    "River_Thames_Datchet",
+    "River_Thames_HytheEnd",
+    "River_Thames_Walton",
+    "River_Thames_Laleham",
+    "RIver_Kennet_Fobney",
+    "River_Tillingbourne_Shalford",
+    "River_Wey_Shalford",
+    "River_Rother_Robertsbridge",
+    "River_Itchen_Otterbourne",
+    "River_Rother_Hardham",
+    "River_Test_Testwood",
+    "River_Exe_AllersWTW",
+    "RIver_Dart_Littlehempston",
+]
+
 
 CUSTOM_SITE_LIST = SITES_TO_DISPLAY if ENABLE_CUSTOM_SITE_FILTER else None
 
