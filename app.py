@@ -40,6 +40,7 @@ SITE_BUFFER_OVERRIDES = {
 }
 
 ENABLE_CUSTOM_SITE_FILTER = True #False
+
 """
 SITES_TO_DISPLAY = [
     "River_Blackwater_Langford",
@@ -133,7 +134,7 @@ SITES_TO_DISPLAY = [
     "River_Test_Testwood",
     "River_Exe_AllersWTW",
     "RIver_Dart_Littlehempston",
-]
+    ]
 
 
 CUSTOM_SITE_LIST = SITES_TO_DISPLAY if ENABLE_CUSTOM_SITE_FILTER else None
