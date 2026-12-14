@@ -41,45 +41,6 @@ SITE_BUFFER_OVERRIDES = {
 
 ENABLE_CUSTOM_SITE_FILTER = True #False
 
-"""
-SITES_TO_DISPLAY = [
-    "River_Blackwater_Langford",
-    "River_Bure_Belaugh",
-    "River_Chelmer_Langford",
-    "River_Dee_Invercannie",
-    "River_Derwent_Elvington_2",
-    "River_Derwent_Wressle",
-    "River_Deveron_TurriffMuiresk",
-    "River_Esk_Whitby",
-    "River_Great_Ouse_Bedford",
-    "River_Hull_Driffield",
-    "River_Itchen_Otterbourne",
-    "River_Lee_Girling",
-    "River_Lee_NewGauge",
-    "River_Nar_Marham",
-    "River_Ouse_York",
-    "River_Rother_Hardham",
-    "River_Rother_Robertsbridge",
-    #"River_Severn_Shelton",
-    #"River_Severn_TrimpleyWTW",
-    "River_Stour_Langham",
-    "River_Tay_Perth",
-    "River_Test_Testwood",
-    "River_Thames_Datchet",
-    "River_Thames_Farmoor",
-    "River_Thames_Laleham",
-    "River_Thames_Walton",
-    "River_Tillingbourne_Shalford",
-    "River_Ugie_Forehill",
-    "River_Waveney",
-    "River_Wear_Lumley",
-    "River_Wensum_Costessey",
-    "River_Wensum_Heigham",
-    "River_Wey_Shalford",
-    "River_Wissey_StokeFerry",
-    "SurfaceWater_LOUTH_CANAL_INPUT_TO_COVENHAM_RESERVOIR",
-    ]
-"""
 
 SITES_TO_DISPLAY = [
     "River_Deveron_TurriffMuiresk",
